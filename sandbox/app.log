@@ -1,0 +1,6 @@
+2026-12-10 09:00:02 [INFO] Dashboard loaded for collections reporting
+2026-12-10 09:02:17 [INFO] Collections widget returned aggregate amount
+2026-12-10 11:15:44 [INFO] Call initiated for Agent A12 at 11:15 IST
+2026-12-10 19:15:00 [INFO] Call blocked for Agent A12 at 19:15 IST: Policy RBI_CALLING_HOURS_RESTRICTION
+2026-12-11 08:00:00 [INFO] Calling window opened at 08:00 IST
+2026-12-11 18:59:59 [INFO] Call initiated for Agent B07 at 18:59 IST

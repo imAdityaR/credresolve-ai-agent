@@ -1,0 +1,35 @@
+{
+  "organization_rules": [
+    {
+      "topic": "RBI calling hours",
+      "content": "The RBI Fair Practices Code policy in the sandbox prohibits customer calls before 08:00 IST and at or after 19:00 IST. This is a compliance constraint, not a defect."
+    },
+    {
+      "topic": "collection reporting",
+      "content": "Dashboard collection totals must include only rows whose status is COLLECTED. FAILED and PENDING amounts are not realized collections."
+    },
+    {
+      "topic": "settlement regulatory floor",
+      "content": "Final settlement payable must never be below 60% of principal. A waiver applies to interest only unless an explicitly approved policy says otherwise."
+    }
+  ],
+  "past_bugs": [
+    {
+      "title": "Collection dashboard included unsuccessful payments",
+      "resolution": "Filter aggregate collections by status = COLLECTED."
+    },
+    {
+      "title": "VIP waiver included principal",
+      "resolution": "Calculate VIP waiver as 50% of interest, then apply the 60% principal floor."
+    }
+  ],
+  "existing_prds": [
+    {
+      "title": "Agent productivity workspace",
+      "requirements": [
+        "Agents need a reviewable suggested next action before sending customer communications."
+      ],
+      "stakeholder": "Operations leadership"
+    }
+  ]
+}

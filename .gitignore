@@ -1,0 +1,10 @@
+.env
+__pycache__/
+.pytest_cache/
+*.py[cod]
+backend/platform.db
+sandbox/sandbox.db
+evals/results.md
+frontend/node_modules/
+frontend/.next/
+frontend/out/
