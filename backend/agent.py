@@ -11,8 +11,8 @@ from . import db, tools
 
 ROOT = db.ROOT
 load_dotenv(ROOT / ".env")
-FAST_MODEL = "llama-3.1-8b-instant"
-REASONING_MODEL = "llama-3.3-70b-versatile"
+FAST_MODEL = "openai/gpt-oss-20b"
+REASONING_MODEL = "openai/gpt-oss-120b"
 MAX_TOOL_ITERATIONS = 8
 MAX_REQUEST_RETRIES = 3
 SYSTEM_INSTRUCTION = """You are CredResolve, a careful autonomous product and engineering agent for a debt-collection fintech.
