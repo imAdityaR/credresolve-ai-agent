@@ -2,6 +2,9 @@
 
 A locally runnable product and engineering agent for investigating fintech sandbox issues, drafting reviewable PRDs, tracking stakeholder conflicts, running real tests and opening real GitHub pull requests. The target application is restricted to `sandbox/`; platform code and credentials are outside the agent's file-tool boundary.
 
+## THE SITE IS CURRENTLY LIVE
+CHECK IT LIVE AT:  [Cred Resolve Agent Page](https://credresolveagent.vercel.app/)
+
 ## Five-step local setup
 
 1. **Install prerequisites:** Python 3.11+, Node.js 20+, npm, git, and a Groq API key. Clone the repository and create a virtual environment from the repository root:
