@@ -4,19 +4,19 @@ import time
 from typing import Any
 
 from dotenv import load_dotenv
-from google import genai
-from google.genai import types
+from groq import BadRequestError, Groq, RateLimitError
 
 from . import db, tools
 
 
 ROOT = db.ROOT
 load_dotenv(ROOT / ".env")
-FAST_MODEL = "gemini-3.5-flash-lite"
-REASONING_MODEL = "gemini-3.8-flash"
+FAST_MODEL = "llama-3.1-8b-instant"
+REASONING_MODEL = "llama-3.3-70b-versatile"
 MAX_TOOL_ITERATIONS = 8
+MAX_REQUEST_RETRIES = 3
 SYSTEM_INSTRUCTION = """You are CredResolve, a careful autonomous product and engineering agent for a debt-collection fintech.
-Use gemini-2.5-flash for initial chat, evidence gathering, classification and concise follow-up questions. Route evidence-backed root-cause analysis, code changes, PRD drafting and stakeholder-conflict resolution to gemini-2.5-pro.
+Use llama-3.1-8b-instant for initial chat, evidence gathering, classification and concise follow-up questions. Route evidence-backed root-cause analysis, code changes, PRD drafting and stakeholder-conflict resolution to llama-3.3-70b-versatile.
 
 Safety and operating rules:
 - Never use a fixed questionnaire. When a report is vague, ask one or two precise contextual questions and explain what evidence you already checked.
@@ -27,28 +27,32 @@ Safety and operating rules:
 - For feature requests, behave as a senior PM. Challenge vague outcome statements, ask for measurable success metrics, users, workflows and edge cases, and draft a structured PRD only when enough evidence is available. Look for conflicts with previously agreed requirements and call out both stakeholder positions. Never claim an approval or create engineering tickets before stakeholder approval.
 - Preserve stakeholder names from the request and evidence in PRD records using stakeholder/prior_stakeholder; the authorization role (OPS_USER/STAKEHOLDER/ENGINEER) is not a stakeholder identity.
 - Be transparent about actual tool results. Never claim a test, database query, patch, PR, approval, or model action that did not happen. If a tool errors, explain the error and stop unsafe follow-on actions.
-- Do not exceed the tool-call budget; the orchestrator allows at most eight tool iterations per turn.
+- Do not exceed the tool-call budget; the orchestrator allows at most eight tool iterations per user turn.
 """
 
-_client: genai.Client | None = None
+_client: Groq | None = None
 
 
-def _client_instance() -> genai.Client:
+def _client_instance() -> Groq:
     global _client
     if _client is None:
-        if not os.getenv("GOOGLE_API_KEY"):
-            raise RuntimeError("GOOGLE_API_KEY is required for live Gemini responses; configure it in .env.")
-        _client = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
+        api_key = os.getenv("GROQ_API_KEY")
+        if not api_key:
+            raise RuntimeError("GROQ_API_KEY is required for live Groq responses; configure it in .env.")
+        _client = Groq(api_key=api_key)
     return _client
 
 
-def _declarations() -> list[types.FunctionDeclaration]:
+def _declarations() -> list[dict[str, Any]]:
     return [
-        types.FunctionDeclaration(
-            name=definition["name"],
-            description=definition["description"],
-            parameters=types.Schema.model_validate(definition["parameters"]),
-        )
+        {
+            "type": "function",
+            "function": {
+                "name": definition["name"],
+                "description": definition["description"],
+                "parameters": definition["parameters"],
+            },
+        }
         for definition in tools.TOOL_SCHEMAS
     ]
 
@@ -72,6 +76,56 @@ def _safe_json(value: Any) -> str:
         return str(value)
 
 
+def _create_completion(
+    client: Groq,
+    messages: list[dict[str, Any]],
+    model: str,
+    declarations: list[dict[str, Any]] | None = None,
+) -> Any:
+    rate_limit_retries = 0
+    bad_request_retries = 0
+    while True:
+        request: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "temperature": 0.2,
+        }
+        if declarations is not None:
+            request["tools"] = declarations
+            request["tool_choice"] = "auto"
+        try:
+            return client.chat.completions.create(**request)
+        except RateLimitError as error:
+            if rate_limit_retries >= MAX_REQUEST_RETRIES:
+                raise RuntimeError("Groq rate limit persisted after three retries.") from error
+            time.sleep(3 + rate_limit_retries)
+            rate_limit_retries += 1
+        except BadRequestError as error:
+            if bad_request_retries >= MAX_REQUEST_RETRIES:
+                raise RuntimeError("Groq rejected the request after three tool-call correction retries.") from error
+            bad_request_retries += 1
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "Your previous tool-call request was rejected as invalid "
+                        f"({str(error)[:500]}). Retry the request using the declared tools "
+                        "and valid JSON arguments that match the function schema. If no tool "
+                        "is needed, answer the user directly."
+                    ),
+                }
+            )
+
+
+def _usage_tokens(response: Any) -> int:
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return 0
+    return int(getattr(usage, "prompt_tokens", 0) or 0) + int(
+        getattr(usage, "completion_tokens", 0) or 0
+    )
+
+
 def run_turn(session_id: str, user_text: str, user_role: str = "OPS_USER") -> dict[str, Any]:
     with db.get_connection() as connection:
         session = connection.execute("SELECT id FROM sessions WHERE id = ?", (session_id,)).fetchone()
@@ -79,7 +133,7 @@ def run_turn(session_id: str, user_text: str, user_role: str = "OPS_USER") -> di
             raise ValueError(f"Unknown session: {session_id}")
         history = connection.execute(
             """SELECT role, content FROM messages WHERE session_id = ?
-               ORDER BY id DESC LIMIT 20""",
+               ORDER BY id DESC LIMIT 8""",
             (session_id,),
         ).fetchall()
         connection.execute(
@@ -87,11 +141,15 @@ def run_turn(session_id: str, user_text: str, user_role: str = "OPS_USER") -> di
             (session_id, user_role, user_text),
         )
 
-    contents: list[types.Content] = [
-        types.Content(role="user" if row["role"] == "user" else "model", parts=[types.Part(text=row["content"])])
+    messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_INSTRUCTION}]
+    messages.extend(
+        {
+            "role": "user" if row["role"] == "user" else "assistant",
+            "content": row["content"],
+        }
         for row in reversed(history)
-    ]
-    contents.append(types.Content(role="user", parts=[types.Part(text=user_text)]))
+    )
+    messages.append({"role": "user", "content": user_text})
     client = _client_instance()
     declarations = _declarations()
     total_tokens = 0
@@ -109,52 +167,65 @@ def run_turn(session_id: str, user_text: str, user_role: str = "OPS_USER") -> di
         model = _select_model(user_text, iteration, bool(evidence_tools))
         selected_models.append(model)
         started = time.perf_counter()
-        response = client.models.generate_content(
-            model=model,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION,
-                tools=[types.Tool(function_declarations=declarations)],
-                temperature=0.2,
-            ),
-        )
-        latency_ms = round((time.perf_counter() - started) * 1000)
-        total_latency += latency_ms
-        usage = response.usage_metadata
-        call_tokens = (
-            int(getattr(usage, "prompt_token_count", 0) or 0)
-            + int(getattr(usage, "candidates_token_count", 0) or 0)
-        )
-        total_tokens += call_tokens
-        candidate = response.candidates[0] if response.candidates else None
-        if candidate is None or candidate.content is None:
-            raise RuntimeError(f"{model} returned no candidate content")
-        contents.append(candidate.content)
-        function_calls = [
-            part.function_call
-            for part in candidate.content.parts or []
-            if part.function_call is not None
-        ]
-        if not function_calls:
-            answer = "\n".join(
-                part.text for part in candidate.content.parts or [] if getattr(part, "text", None)
-            ).strip()
+        response = _create_completion(client, messages, model, declarations)
+        total_latency += round((time.perf_counter() - started) * 1000)
+        total_tokens += _usage_tokens(response)
+        if not response.choices:
+            raise RuntimeError(f"{model} returned no completion choices")
+        assistant_message = response.choices[0].message
+        tool_calls = assistant_message.tool_calls or []
+        if not tool_calls:
+            answer = (assistant_message.content or "").strip()
             break
 
-        function_responses = []
-        for function_call in function_calls:
+        serialized_calls = [
+            call.model_dump(exclude_none=True) if hasattr(call, "model_dump") else call.dict(exclude_none=True)
+            for call in tool_calls
+        ]
+        messages.append(
+            {
+                "role": "assistant",
+                "content": assistant_message.content,
+                "tool_calls": serialized_calls,
+            }
+        )
+        tool_responses: list[dict[str, Any]] = []
+        corrections: list[dict[str, str]] = []
+        for tool_call in tool_calls:
+            name = tool_call.function.name
             if escalated:
-                function_responses.append(
-                    types.Part.from_function_response(
-                        name=function_call.name,
-                        response={"error": "Action skipped after automatic escalation."},
-                    )
+                tool_responses.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tool_call.id,
+                        "content": _safe_json({"error": "Action skipped after automatic escalation."}),
+                    }
                 )
                 continue
-            name = function_call.name
             if name not in tools.TOOL_FUNCTIONS:
                 raise RuntimeError(f"Model requested unavailable tool: {name}")
-            arguments = dict(function_call.args or {})
+            try:
+                arguments = json.loads(tool_call.function.arguments or "{}")
+                if not isinstance(arguments, dict):
+                    raise ValueError("Tool arguments must be a JSON object")
+            except (json.JSONDecodeError, ValueError) as error:
+                tool_responses.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tool_call.id,
+                        "content": _safe_json({"error": f"Invalid tool arguments: {error}"}),
+                    }
+                )
+                corrections.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            f"The tool call for {name} had invalid JSON arguments ({error}). "
+                            "Retry that tool call with a valid JSON object matching its declared schema."
+                        ),
+                    }
+                )
+                continue
             if name in {"update_classification", "create_or_update_prd", "escalate_issue", "create_github_pr"}:
                 arguments["session_id"] = session_id
             tool_started = time.perf_counter()
@@ -229,13 +300,14 @@ def run_turn(session_id: str, user_text: str, user_role: str = "OPS_USER") -> di
             if name in {"search_knowledge_base", "read_sandbox_logs", "read_sandbox_file", "query_sandbox_db"} and not tool_error:
                 evidence_tools.add(name)
             summary = _safe_json(result)
-            trace_entry = {
-                "tool_name": name,
-                "input": arguments,
-                "output": result,
-                "latency_ms": tool_latency,
-            }
-            trace.append(trace_entry)
+            trace.append(
+                {
+                    "tool_name": name,
+                    "input": arguments,
+                    "output": result,
+                    "latency_ms": tool_latency,
+                }
+            )
             db.log_audit(
                 session_id,
                 "TOOL_ERROR" if tool_error else "TOOL_EXECUTED",
@@ -245,15 +317,18 @@ def run_turn(session_id: str, user_text: str, user_role: str = "OPS_USER") -> di
                 user_role,
                 tool_latency,
             )
-            response_payload = {"error": tool_error} if tool_error else {"result": result}
-            if name == "run_sandbox_tests" and escalated:
-                response_payload["automatic_escalation"] = escalation
-            function_responses.append(
-                types.Part.from_function_response(name=name, response=response_payload)
+            tool_responses.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tool_call.id,
+                    "content": _safe_json({"error": tool_error} if tool_error else {"result": result}),
+                }
             )
-        contents.append(types.Content(role="user", parts=function_responses))
+        messages.extend(tool_responses)
+        messages.extend(corrections)
         if escalated:
             break
+
     if not escalated and patch_generation > validated_generation:
         failure_summary = (
             "The agent applied a sandbox patch but did not obtain a passing test result within the "
@@ -286,20 +361,25 @@ def run_turn(session_id: str, user_text: str, user_role: str = "OPS_USER") -> di
         )
         escalated = True
     if not answer:
-        # A final response is requested without tools after the bounded tool loop.
+        messages.append(
+            {
+                "role": "user",
+                "content": "Give your concise user-facing update now. Do not call tools.",
+            }
+        )
         started = time.perf_counter()
-        final_response = client.models.generate_content(
-            model=selected_models[-1] if selected_models else FAST_MODEL,
-            contents=contents + [types.Content(role="user", parts=[types.Part(text="Give your concise user-facing update now. Do not call tools.")])],
-            config=types.GenerateContentConfig(system_instruction=SYSTEM_INSTRUCTION, temperature=0.2),
+        final_response = _create_completion(
+            client,
+            messages,
+            selected_models[-1] if selected_models else FAST_MODEL,
         )
         total_latency += round((time.perf_counter() - started) * 1000)
-        usage = final_response.usage_metadata
-        total_tokens += int(getattr(usage, "prompt_token_count", 0) or 0)
-        total_tokens += int(getattr(usage, "candidates_token_count", 0) or 0)
-        answer = (final_response.text or "").strip()
+        total_tokens += _usage_tokens(final_response)
+        if not final_response.choices:
+            raise RuntimeError("Groq returned no final response choices")
+        answer = (final_response.choices[0].message.content or "").strip()
     if not answer:
-        raise RuntimeError("Gemini returned an empty user-facing response")
+        raise RuntimeError("Groq returned an empty user-facing response")
 
     model_used = selected_models[-1] if selected_models else FAST_MODEL
     with db.get_connection() as connection:

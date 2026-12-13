@@ -1,12 +1,12 @@
 # Engineering decision log
 
-## 1. Native bounded tool loop over an orchestration framework
+## 1. Native bounded Groq tool loop over an orchestration framework
 
-**Decision:** Implement a transparent, synchronous Google GenAI function-calling loop with an eight-iteration ceiling.
+**Decision:** Implement a transparent, synchronous Groq OpenAI-compatible function-calling loop with an eight-iteration ceiling.
 
 **Alternatives considered:** LangGraph, CrewAI, and an unconstrained ReAct loop.
 
-**Rationale:** The assignment has a small, explicit tool surface and a short delivery window. Native function calling minimizes dependency and operational overhead, makes every tool invocation auditable, and keeps the iteration bound visible. A stateful workflow engine becomes appropriate when jobs need durable retries, branching approval workflows, or distributed execution.
+**Rationale:** The assignment has a small, explicit tool surface and a short delivery window. Groq was chosen for sub-second tool-loop latency and cost-effective inference. Its OpenAI-compatible chat-completions API keeps function calling straightforward, while native requests minimize dependency and operational overhead, make every tool invocation auditable, and keep the iteration bound visible. Rate-limit retries and invalid-tool-call correction messages improve free-tier reliability. A stateful workflow engine becomes appropriate when jobs need durable retries, branching approval workflows, or distributed execution.
 
 ## 2. SQLite for local platform and sandbox state
 
@@ -16,11 +16,11 @@
 
 **Rationale:** SQLite is simple to run locally without provisioning and is sufficient for a single-user demonstration. Separating platform records from target application data provides a clearer trust boundary and makes the target database independently read-only to query tools. Production multi-user workloads should migrate to PostgreSQL with explicit migrations and tenant isolation.
 
-## 3. Two-tier Gemini routing
+## 3. Two-tier Groq routing
 
-**Decision:** Use Flash for initial chat and evidence gathering, then Pro for evidence-backed reasoning and drafting.
+**Decision:** Use `llama-3.1-8b-instant` for initial chat and evidence gathering, then `llama-3.3-70b-versatile` for evidence-backed reasoning and drafting.
 
-**Alternatives considered:** Use Pro for all requests, use Flash for all requests, or route via a separate model-selection service.
+**Alternatives considered:** Use the reasoning model for all requests, use the fast model for all requests, or route via a separate model-selection service.
 
 **Rationale:** Simple questions and initial classification benefit from lower latency/cost, while code and product decisions require deeper reasoning. This implementation uses intent plus investigation progress as a transparent heuristic; model responses and usage are recorded for evaluation and tuning.
 

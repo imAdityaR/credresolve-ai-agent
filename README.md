@@ -4,13 +4,13 @@ A locally runnable product and engineering agent for investigating fintech sandb
 
 ## Five-step local setup
 
-1. **Install prerequisites:** Python 3.11+, Node.js 20+, npm, git, and a Google AI Studio API key. Clone the repository and create a virtual environment from the repository root:
+1. **Install prerequisites:** Python 3.11+, Node.js 20+, npm, git, and a Groq API key. Clone the repository and create a virtual environment from the repository root:
    ```powershell
    py -3.11 -m venv .venv
    .\.venv\Scripts\Activate.ps1
    python -m pip install -r backend\requirements.txt
    ```
-2. **Configure environment:** Copy `.env.example` to `.env`, then set `GOOGLE_API_KEY`. For real pull requests, also set `GITHUB_TOKEN` (a repository-scoped token with contents write and pull-request write access) and `GITHUB_REPO=owner/repository`. Never commit `.env`.
+2. **Configure environment:** Copy `.env.example` to `.env`, then set `GROQ_API_KEY` from the [Groq Console API keys page](https://console.groq.com/keys). For real pull requests, also set `GITHUB_TOKEN` (a repository-scoped token with contents write and pull-request write access) and `GITHUB_REPO=owner/repository`. Never commit `.env`.
 3. **Seed and validate the sandbox:** From the repository root run:
    ```powershell
    python sandbox\seed_db.py
@@ -27,11 +27,11 @@ A locally runnable product and engineering agent for investigating fintech sandb
    npm run dev
    ```
    Open `http://localhost:3000`. Platform state is created at `backend/platform.db`; target data lives separately at `sandbox/sandbox.db`.
-5. **Run live evaluations (optional):** With a configured `GOOGLE_API_KEY`, run from the repository root:
+5. **Run live evaluations (optional):** With a configured `GROQ_API_KEY`, run from the repository root:
    ```powershell
    python evals\run_evals.py
    ```
-   This makes real agent and Gemini Flash judge calls and writes `evals/results.md`. It can take several minutes and incurs provider charges.
+   This makes real Groq agent and judge calls and writes `evals/results.md`. It can take several minutes and incurs provider charges.
 
 ## Reproduce the five scenarios
 

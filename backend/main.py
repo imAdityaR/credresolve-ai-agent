@@ -75,7 +75,7 @@ def metrics() -> dict[str, int | float]:
             "SELECT COALESCE(AVG(latency_ms), 0) FROM messages WHERE role = 'assistant'"
         ).fetchone()[0]
     tokens = sum(int(row["tokens"]) for row in rows)
-    rates = {"gemini-2.5-flash": 1.40, "gemini-2.5-pro": 5.625}
+    rates = {"llama-3.1-8b-instant": 0.065, "llama-3.3-70b-versatile": 0.69}
     cost = sum(int(row["tokens"]) * rates.get(row["model_used"], 1.40) / 1_000_000 for row in rows)
     return {"total_tokens": tokens, "average_latency_ms": round(average_latency), "estimated_cost_usd": round(cost, 6)}
 

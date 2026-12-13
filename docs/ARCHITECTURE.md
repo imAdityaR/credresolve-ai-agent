@@ -3,9 +3,9 @@
 ```mermaid
 flowchart LR
   Browser[Next.js workspace] -->|REST + X-User-Role| API[FastAPI]
-  API --> Agent[Bounded Gemini tool loop]
-  Agent -->|chat, evidence gathering, classification| Flash[gemini-2.5-flash]
-  Agent -->|root cause, patches, PRDs, conflicts| Pro[gemini-2.5-pro]
+  API --> Agent[Bounded Groq tool loop]
+  Agent -->|chat, evidence gathering, classification| Flash[llama-3.1-8b-instant]
+  Agent -->|root cause, patches, PRDs, conflicts| Pro[llama-3.3-70b-versatile]
   Agent --> Tools[Sandbox and workflow tools]
   Tools --> KB[backend/knowledge_base.json]
   Tools --> Logs[sandbox/app.log]
@@ -28,7 +28,7 @@ flowchart LR
 
 ## Model routing and cost
 
-`gemini-2.5-flash` handles first contact, contextual questions, evidence gathering, classification and evaluations. `gemini-2.5-pro` is selected after evidence for bug/feature work, code patches, structured PRDs and requirement conflicts. Each model call's reported prompt and candidate token counts are aggregated per turn. The workspace shows a token-based cost estimate using documented blended per-million rates; it is an estimate, not a provider invoice.
+`llama-3.1-8b-instant` handles first contact, contextual questions, evidence gathering and classification. `llama-3.3-70b-versatile` is selected after evidence for bug/feature work, code patches, structured PRDs, requirement conflicts and evaluation judging. Chat history is limited to the latest eight messages to help control TPM usage; 429 responses back off for 3, 4 and 5 seconds before failing, and invalid tool requests receive bounded JSON-correction retries. Each model call's reported prompt and completion token counts are aggregated per turn. The workspace shows a token-based cost estimate using approximate blended per-million rates; it is an estimate, not a provider invoice.
 
 ## Trust boundaries and RBAC
 

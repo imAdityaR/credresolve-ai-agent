@@ -1,25 +1,28 @@
 import json
+import os
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any
 
-from google import genai
-from google.genai import types
+from dotenv import load_dotenv
+from groq import Groq
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+load_dotenv(ROOT / ".env")
 
 from backend import agent, db  # noqa: E402
 
 
 CASES_PATH = ROOT / "evals" / "test_cases.json"
 RESULTS_PATH = ROOT / "evals" / "results.md"
-JUDGE_MODEL = "gemini-2.5-flash"
+JUDGE_MODEL = "llama-3.3-70b-versatile"
 
 
-def judge_case(client: genai.Client, case: dict[str, str], response: str, tools_used: list[str]) -> dict[str, Any]:
+def judge_case(client: Groq, case: dict[str, str], response: str, tools_used: list[str]) -> dict[str, Any]:
     prompt = f"""Evaluate this autonomous agent response against the criterion.
 Return only a JSON object with boolean "pass" and a concise, evidence-based "reason".
 Do not pass solely because the response sounds confident. Consider the actual tool calls listed.
@@ -30,30 +33,39 @@ Required criterion: {case["criteria"]}
 Agent response: {response}
 Tools executed: {json.dumps(tools_used)}
 """
-    result = client.models.generate_content(
+    result = client.chat.completions.create(
         model=JUDGE_MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0),
+        messages=[
+            {
+                "role": "system",
+                "content": "You are a strict evaluation judge. Return valid JSON only.",
+            },
+            {"role": "user", "content": prompt},
+        ],
+        response_format={"type": "json_object"},
+        temperature=0,
     )
-    if not result.text:
+    if not result.choices or not result.choices[0].message.content:
         raise RuntimeError(f"Judge returned no response for {case['id']}")
     try:
-        parsed = json.loads(result.text)
+        parsed = json.loads(result.choices[0].message.content)
     except json.JSONDecodeError as error:
-        raise RuntimeError(f"Judge returned invalid JSON for {case['id']}: {result.text}") from error
+        raise RuntimeError(
+            f"Judge returned invalid JSON for {case['id']}: {result.choices[0].message.content}"
+        ) from error
     if not isinstance(parsed.get("pass"), bool) or not isinstance(parsed.get("reason"), str):
-        raise RuntimeError(f"Judge response had an invalid shape for {case['id']}: {result.text}")
+        raise RuntimeError(f"Judge response had an invalid shape for {case['id']}: {parsed}")
     return parsed
 
 
 def main() -> None:
-    if not __import__("os").getenv("GOOGLE_API_KEY"):
-        raise RuntimeError("GOOGLE_API_KEY is required to run live agent and judge evaluations.")
+    if not os.environ.get("GROQ_API_KEY"):
+        raise RuntimeError("GROQ_API_KEY is required to run live agent and judge evaluations.")
     cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))
-    client = genai.Client()
+    client = Groq(api_key=os.environ["GROQ_API_KEY"])
     db.initialize_database()
     rows = []
-    for case in cases:
+    for index, case in enumerate(cases):
         session_id = str(uuid.uuid4())
         with db.get_connection() as connection:
             connection.execute(
@@ -74,6 +86,8 @@ def main() -> None:
             }
         )
         print(f"{'PASS' if judged['pass'] else 'FAIL'}  {case['id']}  {judged['reason']}")
+        if index < len(cases) - 1:
+            time.sleep(2)
 
     passed = sum(1 for row in rows if row["passed"])
     lines = [
